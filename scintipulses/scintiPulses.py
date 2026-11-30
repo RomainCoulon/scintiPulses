@@ -10,6 +10,9 @@ import scipy.ndimage as sp
 from scipy.signal import butter, filtfilt
 from scipy.stats import truncnorm
 
+# np.trapz was renamed np.trapezoid in NumPy 2.0 and removed in later releases
+_trapezoid = getattr(np, "trapezoid", None) or np.trapz
+
 def low_pass_filter(v, timeStep, bandwidth):
     # Calculate the Nyquist frequency
     nyquist = 0.5 / timeStep
@@ -148,7 +151,7 @@ def birks_quenched_energy(E, kB, nE=100):
         return 0.0
     e_dis = np.linspace(0, E * 1e3, nE)  # eV
     f = 1.0 / (1 + kB * np.array([stopping_power_electron(e) for e in e_dis]))
-    q = np.trapz(f, e_dis)  # eV
+    q = _trapezoid(f, e_dis)  # eV
     return q * 1e-3  # keV
 
 def tta_delayed_yield(E, Sd, kd, nE=100):
@@ -188,7 +191,7 @@ def tta_delayed_yield(E, Sd, kd, nE=100):
     e_dis = np.linspace(0, E * 1e3, nE)  # eV
     S = np.array([stopping_power_electron(e) for e in e_dis])  # MeV/cm
     f = Sd * S / (1 + kd * S)
-    mu = np.trapz(f, e_dis) * 1e-3  # same eV->keV-equivalent scaling as birks_quenched_energy
+    mu = _trapezoid(f, e_dis) * 1e-3  # same eV->keV-equivalent scaling as birks_quenched_energy
     return mu
 
 def cr_filter(v, tau, dt):
@@ -284,7 +287,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     G0 : float, optional
         gain of the PMT. The default is 20e6
     sigma_G : float, optional
-        standard deviation of the PMT Gain. The default is 0.
+        relative standard deviation of the PMT gain (fraction of G0). The default is 0.
     I : integer
         voltage invertor to display positive pulses. The default is -1.
     tauS : float, optional
@@ -530,7 +533,8 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     ########################
     ## VOLTAGE CONVERSION ##
     ########################
-    v4 = -I*(np.random.normal(1,sigma_G,1)/C)*1.602e-19*sp.gaussian_filter1d(v3,tauS/timeStep)
+    # each photoelectron is multiplied by the PMT gain G0 (relative spread sigma_G)
+    v4 = -I*G0*(np.random.normal(1,sigma_G,1)/C)*1.602e-19*sp.gaussian_filter1d(v3,tauS/timeStep)
     
     #####################################
     ## SIMULATION OF THE THERMAL NOISE ##

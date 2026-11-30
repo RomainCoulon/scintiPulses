@@ -85,7 +85,7 @@ t, v0, v1, v2, v3, v4, v5, v6, v7, v8, y0, y1 = sp.scintiPulses(
     # PMT parameters
     C=5e-12,            # PMT capacitance (F)
     G0=20e6,            # PMT gain
-    sigma_G=0,          # PMT gain fluctuation (std dev)
+    sigma_G=0,          # PMT gain fluctuation (relative std dev)
     I=-1,               # Voltage inverter (+1 or -1)
     tauS=2.23e-9,       # Charge spreading time (s)
     afterPulses=False,  # Enable after-pulses
@@ -184,7 +184,7 @@ See [docs/photophysics_model.md](docs/photophysics_model.md) for the full mathem
 | :--- | :--- | :--- | :--- |
 | `C` | float | `5e-12` | PMT capacitance (F). |
 | `G0` | float | `20e6` | PMT gain. |
-| `sigma_G` | float | `0` | Standard deviation of PMT gain fluctuation. |
+| `sigma_G` | float | `0` | Relative standard deviation of the PMT gain (fraction of `G0`). |
 | `I` | float | `−1` | Voltage inverter factor (+1 or −1). |
 | `tauS` | float | `10e-9` | Charge bunch spreading time (s). |
 | `darkNoise` | bool | `False` | Enable thermionic dark noise. |
