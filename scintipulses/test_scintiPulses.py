@@ -46,7 +46,7 @@ t, v0, v1, v2, v3, v4, v5, v6, v7, v8, y0, y1 = sp.scintiPulses(
     # preamplifier and amplifier parameters
     pream = False, # if True, preamplifier response is applied
     G1 = 1, # gain of the preamplifier
-    tauRC = 1e-3, # RC time constant of the preamplifier in seconds
+    tauRC = 0.5e-6, # feedback decay time constant of the charge preamplifier in seconds
     ampli = False, # if True, amplifier response is applied
     G2 = 1, # gain of the amplifier
     tauCR = 2e-6, # RC time constant of the amplifier in seconds

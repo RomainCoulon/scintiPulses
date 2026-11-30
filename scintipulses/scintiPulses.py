@@ -247,7 +247,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
                                  afterPulses = False, pA = 1e-3, tauA = 5e-6, sigmaA = 1e-6,
                                  darkNoise=False, fD = 1e-4,
                                  electronicNoise=False, sigmaRMS = 0.01,
-                                 pream = False, G1 = 1, tauRC = 1000e-6,
+                                 pream = False, G1 = 1, tauRC = 0.5e-6,
                                  ampli = False, G2 = 1, tauCR = 2e-6, nCR=1,                                 
                                  digitization=False, fc = 0.4e9, R=10, Vs=0.5):
     """
@@ -312,13 +312,14 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     C : float, optional
         capacitance of the phototube in F. The default is 5 pF.
     G0 : float, optional
-        gain of the PMT. The default is 20e6
+        gain of the PMT. A single photoelectron gives a Gaussian pulse of peak amplitude G0*e/C (0.64 V with the
+        defaults). The default is 20e6.
     sigma_G : float, optional
         relative standard deviation of the PMT gain (fraction of G0). The default is 0.
     I : integer
         voltage invertor to display positive pulses. The default is -1.
     tauS : float, optional
-        pulse width of single electron in s. The default is 2.23 ns.
+        standard deviation of the Gaussian single-electron pulse in s. The default is 2.23 ns.
     rendQ : float, optional
         quantum efficiency of the photon-to-charge conversion. The default is 0.25.
     nChannel : integer, optional
@@ -349,7 +350,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     G1 : float, optional
         charge gain of the preamplifier, C/Cf (anode capacitance over feedback capacitance). The default is 1.
     tauRC : float, optional
-        decay time constant Rf*Cf of the preamplifier feedback in s. The default is 1e-3 s.
+        decay time constant Rf*Cf of the preamplifier feedback in s. The default is 0.5e-6 s.
     
     ampli : boolean, optional
         activate the signal filtering through the CR filter of a fast amplifier. The default is False.
@@ -562,8 +563,12 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     ########################
     ## VOLTAGE CONVERSION ##
     ########################
-    # each photoelectron is multiplied by the PMT gain G0 (relative spread sigma_G)
-    v4 = -I*G0*(np.random.normal(1,sigma_G,1)/C)*1.602e-19*sp.gaussian_filter1d(v3,tauS/timeStep)
+    # each photoelectron is multiplied by the PMT gain G0 (relative spread sigma_G) and gives a
+    # Gaussian pulse of standard deviation tauS whose PEAK is G0*e/C (single-electron pulse amplitude)
+    sigmaS = tauS/timeStep                                 # charge spread in samples
+    rS = int(4.0*sigmaS + 0.5)                             # kernel radius used by gaussian_filter1d (truncate=4)
+    kS = np.exp(-0.5*(np.arange(-rS, rS+1)/sigmaS)**2).sum() if sigmaS > 0 else 1.0  # kernel area/peak ratio (samples)
+    v4 = -I*G0*(np.random.normal(1,sigma_G,1)/C)*1.602e-19*kS*sp.gaussian_filter1d(v3,sigmaS)
     
     #####################################
     ## SIMULATION OF THE THERMAL NOISE ##
@@ -579,7 +584,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     v6=v5.copy()
     if pream:
         for z in range(nChannel):
-            v6[z] = G1*csp_filter(v5[z], tauRC, timeStep)
+            v6[z] = G1*csp_filter(v5[z]/kS, tauRC, timeStep)  # v5/kS: anode charge per sample over C
     
     ###########################################
     ## SIMULATION OF THE AMPLIFICATION STAGE ##

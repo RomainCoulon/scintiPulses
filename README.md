@@ -120,7 +120,7 @@ t, v0, v1, v2, v3, v4, v5, v6, v7, v8, y0, y1 = sp.scintiPulses(
     sigmaRMS=0.01,      # Electronic noise RMS (V)
     pream=False,        # Enable charge-sensitive preamplifier
     G1=1,               # Preamplifier charge gain C/Cf
-    tauRC=1e-3,         # Preamplifier feedback decay time Rf*Cf (s)
+    tauRC=0.5e-6,       # Preamplifier feedback decay time Rf*Cf (s)
     ampli=False,        # Enable fast amplifier (shaper)
     G2=1,               # Amplifier gain
     tauCR=2e-6,         # Amplifier CR time constant (s)
@@ -157,7 +157,7 @@ The function returns a 12-element tuple. This allows inspection of the signal at
 | **v1** | $e^-$ | **Shot Noise:** Quantized photons added. |
 | **v2** | $e^-$ | **After-pulses:** Spurious pulses added (if enabled). |
 | **v3** | $e^-$ | **Dark Noise:** Thermionic noise added (if enabled). |
-| **v4** | V | **PMT Output:** Transimpedance conversion to voltage. |
+| **v4** | V | **PMT Output:** Anode voltage, a Gaussian pulse of peak $G_0 e/C$ per photoelectron. |
 | **v5** | V | **Thermal Noise:** Electronic white noise added (if enabled). |
 | **v6** | V | **Preamplifier:** Charge-sensitive preamplifier output, integrated anode charge (if enabled). |
 | **v7** | V | **Shaper:** Post-CR$^n$ fast amplifier signal (if enabled). |
@@ -169,7 +169,7 @@ The function returns a 12-element tuple. This allows inspection of the signal at
 
 ## ⚙️ Configuration Parameters
 
-The default values describe an experimentally calibrated TDCR liquid scintillation counter: Hamamatsu R331-05 photomultipliers (gain $G_0 = 20\cdot10^6$ on $C = 5$ pF, i.e. 0.64 V per photoelectron charge, spread $	au_S = 2.23$ ns, quantum efficiency 0.25), a CAEN DT5751 digitizer (1 GS/s, 10 bits, ±0.5 V), and a ⁵⁵Fe source in Ultima Gold described by a double-exponential light pulse ($	au_1 = 4.6$ ns, $	au_2 = 120$ ns, delayed fraction $p_2 = 0.10$, light yield $L = 5.11$ keV⁻¹). For toluene-based cocktails, $	au_1 pprox 3.6$ ns and $L pprox 8$ keV⁻¹ are typical.
+The default values describe an experimentally calibrated TDCR liquid scintillation counter: Hamamatsu R331-05 photomultipliers (gain $G_0 = 20\cdot10^6$ on $C = 5$ pF, i.e. a single-photoelectron pulse of peak $G_0 e/C = 0.64$ V and standard deviation $\tau_S = 2.23$ ns, quantum efficiency 0.25), a CAEN DT5751 digitizer (1 GS/s, 10 bits, ±0.5 V), and a ⁵⁵Fe source in Ultima Gold described by a double-exponential light pulse ($\tau_1 = 4.6$ ns, $\tau_2 = 120$ ns, delayed fraction $p_2 = 0.10$, light yield $L = 5.11$ keV⁻¹). For toluene-based cocktails, $\tau_1 \approx 3.6$ ns and $L \approx 8$ keV⁻¹ are typical.
 
 ### 1\. Source & Timing
 
@@ -206,10 +206,10 @@ See [docs/photophysics_model.md](docs/photophysics_model.md) for the full mathem
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `C` | float | `5e-12` | PMT capacitance (F). |
-| `G0` | float | `20e6` | PMT gain. |
+| `G0` | float | `20e6` | PMT gain. A single photoelectron gives a Gaussian pulse of peak $G_0 e/C$ (0.64 V by default). |
 | `sigma_G` | float | `0` | Relative standard deviation of the PMT gain (fraction of `G0`). |
 | `I` | float | `−1` | Voltage inverter factor (+1 or −1). |
-| `tauS` | float | `2.23e-9` | Charge bunch spreading time (s). |
+| `tauS` | float | `2.23e-9` | Standard deviation of the Gaussian single-photoelectron pulse (s). |
 | `darkNoise` | bool | `False` | Enable thermionic dark noise. |
 | `fD` | float | `1e-4` | Dark noise count rate (s$^{-1}$). |
 | `afterPulses` | bool | `False` | Enable after-pulses. |
@@ -225,7 +225,7 @@ See [docs/photophysics_model.md](docs/photophysics_model.md) for the full mathem
 | `sigmaRMS` | float | `0.01` | RMS value of electronic noise added to the anode signal (V). |
 | `pream` | bool | `False` | Enable the charge-sensitive preamplifier: the anode charge is integrated and decays with `tauRC`, so each photoelectron gives a step of `G1*G0*e/C`. |
 | `G1` | float | `1` | Preamplifier charge gain $C/C_f$. |
-| `tauRC` | float | `1e-3` | Preamplifier feedback decay time $R_f C_f$ (s). |
+| `tauRC` | float | `0.5e-6` | Preamplifier feedback decay time $R_f C_f$ (s). |
 | `ampli` | bool | `False` | Enable fast amplifier (shaper). |
 | `G2` | float | `1` | Fast amplifier gain. |
 | `tauCR` | float | `2e-6` | Fast amplifier CR time constant (s). |

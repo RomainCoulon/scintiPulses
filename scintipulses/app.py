@@ -130,11 +130,11 @@ PARAMS = {p.key: p for p in [
     Param("C", "Anode capacitance", 5.0, "pF", 1e-12, 0.5, min=1e-6,
           help="Capacitance of the photodetector anode (charge-to-voltage conversion)."),
     Param("G0", "Gain", 20.0, "× 10⁶", 1e6, 1.0,
-          help="Multiplication gain of the PMT."),
+          help="Multiplication gain of the PMT. A single photoelectron gives a pulse of peak G₀ × e / C."),
     Param("sigma_G", "Relative gain spread", 0.0, "", 1.0, 0.01,
           help="Relative standard deviation of the PMT gain (one draw per simulated frame)."),
     Param("tauS", "Charge spread time τ_S", 2.23, "ns", 1e-9, 0.1, min=1e-3,
-          help="Width of the single-photoelectron response (Gaussian spreading)."),
+          help="Standard deviation of the Gaussian single-photoelectron pulse."),
     Param("pA", "After-pulse probability", 1e-3, "per e⁻", 1.0, 1e-4, fmt="%.5f", max=1.0,
           help="Probability that a photoelectron produces an after-pulse (residual-gas ionisation)."),
     Param("tauA", "Mean after-pulse delay", 5.0, "µs", 1e-6, 0.5,
@@ -150,7 +150,7 @@ PARAMS = {p.key: p for p in [
     Param("G1", "Preamplifier charge gain G₁", 1.0, "", 1.0, 0.1, min=None,
           help="C / C_f: anode capacitance over feedback capacitance. "
                "Each photoelectron gives a step of G₁ × G₀ × e / C."),
-    Param("tauRC", "Preamplifier decay τ_RC", 1000.0, "µs", 1e-6, 10.0, min=1e-6,
+    Param("tauRC", "Preamplifier decay τ_RC", 0.5, "µs", 1e-6, 0.1, min=1e-6,
           help="Discharge time constant R_f × C_f of the preamplifier feedback."),
     Param("G2", "Shaper gain G₂", 1.0, "", 1.0, 0.1, min=None),
     Param("tauCR", "Shaper τ_CR", 2.0, "µs", 1e-6, 0.1, min=1e-6,
@@ -1285,7 +1285,7 @@ with tab_help:
 | `v1` | Quantum illumination: photon statistics, quantum efficiency, channel sharing | e⁻ / sample |
 | `v2` | + PMT after-pulses | e⁻ / sample |
 | `v3` | + thermionic dark counts | e⁻ / sample |
-| `v4` | PMT anode voltage (charge spreading τ_S, capacitance C, polarity) | V |
+| `v4` | PMT anode voltage: Gaussian pulse of width τ_S and peak G₀e/C per photoelectron | V |
 | `v5` | + Johnson–Nyquist thermal noise | V |
 | `v6` | Charge-sensitive preamplifier (integrates the anode charge, decay τ_RC) | V |
 | `v7` | CRⁿ fast shaper | V |
