@@ -53,6 +53,27 @@ pip install scintiPulses
 
 -----
 
+## 🖥️ Graphical Interface
+
+scintiPulses ships with an interactive interface that runs in your web browser. You can use it to configure, run and explore simulations without writing code.
+
+```bash
+pip install "scintiPulses[gui]"   # adds streamlit, plotly and pillow
+scintipulses-gui                  # or: python -m scintipulses.gui
+```
+
+From a source checkout, you can also run `streamlit run scintipulses/app.py`.
+
+* **Presets** to get started in one click: single pulse, Poisson pulse train, three-PMT coincidence (TDCR-like), shaped pulse, and the legacy double-exponential model.
+* **Guided parameters**, grouped by stage of the detector chain (source, scintillator, photodetector, analog electronics, digitizer) and shown in convenient units (ns, µs, pF, MHz). Each one has a tooltip, and the parameters of inactive effects are greyed out.
+* **Energy sources:** fixed values, Gaussian or uniform distributions, or a spectrum file (one energy in keV per line, e.g. from Geant4/MCNP/FLUKA).
+* **Input validation and a run-time estimate** before you launch. Short simulations re-run automatically as you edit (*Live update*).
+* **Interactive waveforms:** overlay any stages (`v0` to `v8`), view the whole chain as small multiples, inspect individual events, and switch between channels.
+* **Light model explorer:** instant analytic preview of the prompt and delayed emission, Birks quenching and TTA yield curves.
+* **Reproducible exports:** a stand-alone Python script that reproduces the run exactly (fixed seed), a JSON configuration you can reload later, and the waveforms as NPZ or CSV.
+
+-----
+
 ## 🚀 Quick Start
 
 The following example simulates a single 10 keV energy deposition with a fixed arrival time, using a fast scintillator (e.g. LSO/LYSO-like), and plots the transimpedance amplifier output of the PMT.

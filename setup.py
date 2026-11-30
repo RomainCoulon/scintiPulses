@@ -21,7 +21,11 @@ setup(
     py_modules=['scintiPulses'],
     project_urls={'Documentation': 'https://github.com/RomainCoulon/scintiPulses/',},
     packages = find_packages(),
+    package_data = {"scintipulses": ["assets/*"]},
+    include_package_data = True,
     install_requires = ["numpy","scipy"],
+    extras_require = {"gui": ["streamlit>=1.40", "plotly>=5", "pillow"]},
+    entry_points = {"console_scripts": ["scintipulses-gui = scintipulses.gui:main"]},
     python_requires='>=3.11',
     keywords = ["Python","scintillation","quantum illumination function","particle physics", "signal", "simulation"],
     classifiers=[
