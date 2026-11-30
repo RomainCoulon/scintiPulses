@@ -7,7 +7,7 @@ Created on Mon Aug 19 16:52:24 2024
 
 import numpy as np
 import scipy.ndimage as sp
-from scipy.signal import butter, filtfilt
+from scipy.signal import butter, filtfilt, lfilter
 from scipy.stats import truncnorm
 
 # np.trapz was renamed np.trapezoid in NumPy 2.0 and removed in later releases
@@ -67,6 +67,28 @@ def rc_filter(v, tau, dt):
         v_out[i] = alpha * v[i] + (1 - alpha) * v_out[i-1]
 
     return v_out
+
+def csp_filter(v, tau, dt):
+    """
+    Charge-sensitive preamplifier (integrator with a resistive feedback discharge).
+
+    The anode signal v is a charge-per-sample waveform scaled by 1/C, so that the sum of v over a
+    pulse equals Q/C. The preamplifier accumulates this charge on its feedback capacitor, which
+    discharges through the feedback resistor with the time constant tau = Rf*Cf:
+
+        v_out[i] = v_out[i-1]*exp(-dt/tau) + v[i]
+
+    A charge Q therefore produces a step of height Q/C that decays exponentially with tau.
+
+    Parameters:
+    v (numpy array): Input anode signal (V per sample).
+    tau (float): Decay time constant of the feedback network (s).
+    dt (float): Sampling interval (s).
+
+    Returns:
+    numpy array: Preamplifier output voltage (V), before the charge gain.
+    """
+    return lfilter([1.0], [1.0, -np.exp(-dt / tau)], v)
 
 def stopping_power_electron(e, rho=0.98, Z=3.251556, A=5.944938):
     """
@@ -218,9 +240,9 @@ def cr_filter(v, tau, dt):
 
 def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
                                  tau1 = 4.6e-9, tau2 = 120e-9, p2 = 0.1,
-                                 quenching = False, kB = 0.01, nE = 100,
-                                 TTA_yield = True, TTA_kinetics = True, Sd = 0.005, kd = 0.01,
-                                 F=1, lambda_ = 1e4, L = 5, C = 5e-12, G0=20e6, sigma_G = 0, I=-1,
+                                 quenching = False, kB = 0.008, nE = 100,
+                                 TTA_yield = False, TTA_kinetics = False, Sd = 0.005, kd = 0.01,
+                                 F=1, lambda_ = 1e4, L = 5.11, C = 5e-12, G0=20e6, sigma_G = 0, I=-1,
                                  tauS = 2.23e-9, rendQ = 0.25,
                                  afterPulses = False, pA = 1e-3, tauA = 5e-6, sigmaA = 1e-6,
                                  darkNoise=False, fD = 1e-4,
@@ -230,6 +252,11 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
                                  digitization=False, fc = 0.4e9, R=10, Vs=0.5):
     """
     This function simulate a signal from a scintillation detector.
+
+    The default values reproduce a TDCR liquid scintillation counter calibrated experimentally:
+    Hamamatsu R331-05 PMTs (G0 = 20e6, C = 5 pF, tauS = 2.23 ns, rendQ = 0.25), a CAEN DT5751
+    digitizer (fS = 1 GS/s, 10 bits, +/-0.5 V) and a 55Fe source in Ultima Gold described by a
+    double-exponential light pulse (tau1 = 4.6 ns, tau2 = 120 ns, p2 = 0.10, L = 5.11 keV-1).
 
     Parameters
     ----------
@@ -242,22 +269,22 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     fS : float, optional
         sampling rate in Sample/s. The default is 1 GS/s.
     tau1 : float, optional
-        decay period of the fluorescence in s. The default is 4.6 ns.
+        decay period of the prompt fluorescence in s. The default is 4.6 ns (Ultima Gold; about 3.6 ns for toluene).
     tau2 : float, optional
         characteristic time of the delayed fluorescence through TTA (T1+T1->S1) transition in s. If TTA_kinetics=True, the
         delayed component does not decay exponentially: it follows the Voltz bimolecular kinetics 1/(1+t/tau2)^2, the exact
         shape of a triplet population undergoing pure second-order (diffusion-free) annihilation. If TTA_kinetics=False,
         tau2 instead sets the decay time of a plain exponential delayed component (the original "double exponential"
-        model). The default is 120 ns.
+        model). The default is 120 ns (exponential kinetics).
     p2 : float, optional
         only used when TTA_yield=False: fixed fraction of the total (prompt) light yield converted into delayed
-        fluorescence, mean_n_s_delayed = p2*Nph (the original, simple fixed-fraction model). The default is 0.1.
+        fluorescence, mean_n_s_delayed = p2*Nph (the double-exponential, fixed-fraction model). The default is 0.1.
     quenching : boolean, optional
         reduce the prompt fluorescence yield to the Birks-quenched energy Eq(Y,kB), i.e. ionisation quenching of the
         Sn->S1 internal-conversion pathway feeding the prompt singlet population. This is a distinct mechanism from the
         delayed (TTA) channel below and does not feed it. The default is False.
     kB : float, optional
-        Birks constant in cm/MeV, used only when quenching=True. The default is 0.01 cm/MeV.
+        Birks constant in cm/MeV, used only when quenching=True. The default is 0.008 cm/MeV.
     nE : integer, optional
         number of points used to discretize the Birks quenching integral Eq(Y,kB) and the TTA integral mu_delayed(Y,Sd,kd)
         below. The default is 100.
@@ -267,11 +294,11 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
         photons growing with the local stopping power dE/dx, see Sd and kd). If False, falls back to the original simple
         model: a fixed fraction p2 of the prompt yield. This is independent of TTA_kinetics, which selects the *time
         shape* of the delayed emission, so any combination of the two is valid (e.g. the fixed-fraction yield paired
-        with Voltz kinetics). The default is True.
+        with Voltz kinetics). The default is False.
     TTA_kinetics : boolean, optional
         selects the time shape of the delayed emission. If True, the delayed component follows the Voltz bimolecular
         kinetics 1/(1+t/tau2)^2 (see tau2). If False, the delayed component decays as a plain exponential with decay
-        time tau2. Independent of TTA_yield (see above). The default is True.
+        time tau2. Independent of TTA_yield (see above). The default is False.
     Sd : float, optional
         only used when TTA_yield=True: TTA efficiency factor (delayed photons per keV in the low dE/dx limit). The default is 0.005.
     kd : float, optional
@@ -281,7 +308,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     lambda_ : float, optional
         input count rate in s-1. The default is 1e4 s-1.
     L : float, optional
-        scintillation light yield in keV-1
+        scintillation light yield in keV-1 (mean number of prompt excited states per keV). The default is 5.11 keV-1.
     C : float, optional
         capacitance of the phototube in F. The default is 5 pF.
     G0 : float, optional
@@ -293,7 +320,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     tauS : float, optional
         pulse width of single electron in s. The default is 2.23 ns.
     rendQ : float, optional
-        quantum efficiency of the photon-to-charge conversion. The default is 1.
+        quantum efficiency of the photon-to-charge conversion. The default is 0.25.
     nChannel : integer, optional
         number of shared photodetectors read the scintillation signal. The default is 1.
     afterPulses : boolean, optional
@@ -308,7 +335,8 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     electronicNoise : boolean, optional
         add a gaussian white noise (Johnson-Nyquist noise). The default is False.
     sigmaRMS : float, optional
-        root mean square value of the Johnson-Nyquist noise in volt. The default is 0.01 V.
+        root mean square value of the Johnson-Nyquist noise in volt, added to the anode signal v4. With pream=True this
+        noise is integrated by the charge-sensitive preamplifier together with the signal. The default is 0.01 V.
     
     darkNoise : boolean, optional
         activate the thermoionic noise (dark noise) from PMT. The default is False.
@@ -316,11 +344,12 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
         frequancy of the thermoionic noise in s-1. The default is 1e4.
         
     pream : boolean, optional
-        activate the signal filtering through the RC filter of a preamplifier. The default is False.
+        activate the charge-sensitive preamplifier: the anode charge is integrated on the feedback capacitor and
+        discharged with the time constant tauRC, so each photoelectron gives a step of G1*G0*e/C. The default is False.
     G1 : float, optional
-        gain of the preamplifier. The default is 1.
+        charge gain of the preamplifier, C/Cf (anode capacitance over feedback capacitance). The default is 1.
     tauRC : float, optional
-        time period of the preamplifier in s. The default is 10e-6.
+        decay time constant Rf*Cf of the preamplifier feedback in s. The default is 1e-3 s.
     
     ampli : boolean, optional
         activate the signal filtering through the CR filter of a fast amplifier. The default is False.
@@ -334,11 +363,11 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     digitization : boolean, optional
         simulate the digitizer. The default is False.
     fc : float, optional
-        cutoff frequency of the anti-aliasing filter in s-1. 0.4*fS is recommanded. The default is 2e8 Hz.
+        cutoff frequency of the anti-aliasing filter in s-1. 0.4*fS is recommanded. The default is 4e8 Hz.
     R : integer
-        resoltion of the ADC in bit. The default is 14 bits.
+        resoltion of the ADC in bit. The default is 10 bits.
     Vs:
-        voltage dynamic range (+/-) in volt. The defaut is 2 V.
+        voltage dynamic range (+/-) in volt. The defaut is 0.5 V.
 
     Returns
     -------
@@ -357,7 +386,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     v5 : list
         simulated volatge signal of the photodetector anode with the Johnson-Nyquist noise (in V).
     v6 : list
-        simulated volatge signal of the preamplifier (in V).
+        simulated volatge signal of the charge-sensitive preamplifier (in V).
     v7 : list
         simulated volatge signal of the fast amplifier (in V).
     v8 : list
@@ -550,7 +579,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     v6=v5.copy()
     if pream:
         for z in range(nChannel):
-            v6[z] = G1*rc_filter(v5[z], tauRC, timeStep)
+            v6[z] = G1*csp_filter(v5[z], tauRC, timeStep)
     
     ###########################################
     ## SIMULATION OF THE AMPLIFICATION STAGE ##

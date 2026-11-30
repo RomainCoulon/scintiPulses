@@ -29,12 +29,12 @@ This tool is ideal for post-processing data from Monte Carlo simulation framewor
 
   * **Physics-Based Modeling:** Simulates time-dependent fluorescence including prompt and delayed components, with Fano factor support.
   * **Ionisation Quenching:** Optional Birks-law quenching of the prompt yield, driven by an electron stopping-power model (Bethe + Joy-Luo).
-  * **Delayed (TTA) Fluorescence:** independently selectable yield model (dE/dx-dependent triplet-triplet annihilation, or a legacy fixed-fraction model) and kinetics model (non-exponential Voltz bimolecular, or plain exponential), so any combination can be paired. See [docs/photophysics_model.md](docs/photophysics_model.md) for the full derivation.
+  * **Delayed (TTA) Fluorescence:** independently selectable yield model (dE/dx-dependent triplet-triplet annihilation, or a fixed fraction of the prompt yield) and kinetics model (non-exponential Voltz bimolecular, or plain exponential), so any combination can be paired. See [docs/photophysics_model.md](docs/photophysics_model.md) for the full derivation.
   * **Multi-Channel Support:** Simulate signals across multiple independent detector channels.
   * **Photodetector Physics:** Incorporates quantum shot noise, after-pulses, and thermionic (dark) noise.
   * **PMT Modeling:** Configurable gain, gain fluctuation, signal inversion, and charge spreading.
   * **Electronic Simulation:** Models Johnson-Nyquist thermal noise and signal shaping.
-  * **Analog Filtering:** Simulates RC preamplifiers and CR$^{n}$ fast shapers.
+  * **Analog Filtering:** Simulates charge-sensitive preamplifiers and CR$^{n}$ fast shapers.
   * **Digitization:** Includes anti-aliasing low-pass filtering, ADC quantization, and saturation effects.
 
 Technical details and validation can be found in:
@@ -94,15 +94,15 @@ t, v0, v1, v2, v3, v4, v5, v6, v7, v8, y0, y1 = sp.scintiPulses(
     tau1=4.6e-9,        # Prompt fluorescence decay time (s)
     tau2=120e-9,        # Delayed-component characteristic time (s)
     quenching=False,    # Enable Birks ionisation quenching of the prompt yield
-    kB=0.01,            # Birks constant (cm/MeV), used if quenching=True
-    TTA_yield=True,     # Use the dE/dx-dependent TTA delayed-yield model
-    TTA_kinetics=True,  # Use Voltz bimolecular kinetics for the delayed-component time shape
+    kB=0.008,           # Birks constant (cm/MeV), used if quenching=True
+    TTA_yield=False,    # Fixed delayed fraction p2 (True: dE/dx-dependent TTA delayed-yield model)
+    TTA_kinetics=False, # Exponential delayed component (True: Voltz bimolecular kinetics)
     Sd=0.005,           # TTA efficiency factor, used if TTA_yield=True
     kd=0.01,            # TTA saturation constant (cm/MeV), used if TTA_yield=True
-    p2=0.1,             # Fraction of delayed component, used only if TTA_yield=False
+    p2=0.1,             # Delayed fraction of the prompt yield, used only if TTA_yield=False
     nE=100,             # Discretization points for the quenching/TTA integrals
     F=1,                # Fano factor of the scintillator
-    L=5,                # Light yield (photons/keV)
+    L=5.11,             # Light yield (photons/keV)
     # PMT parameters
     C=5e-12,            # PMT capacitance (F)
     G0=20e6,            # PMT gain
@@ -118,9 +118,9 @@ t, v0, v1, v2, v3, v4, v5, v6, v7, v8, y0, y1 = sp.scintiPulses(
     # Analog electronics
     electronicNoise=False,  # Enable Johnson-Nyquist noise
     sigmaRMS=0.01,      # Electronic noise RMS (V)
-    pream=False,        # Enable RC preamplifier
-    G1=1,               # Preamplifier gain
-    tauRC=1e-3,         # Preamplifier RC time constant (s)
+    pream=False,        # Enable charge-sensitive preamplifier
+    G1=1,               # Preamplifier charge gain C/Cf
+    tauRC=1e-3,         # Preamplifier feedback decay time Rf*Cf (s)
     ampli=False,        # Enable fast amplifier (shaper)
     G2=1,               # Amplifier gain
     tauCR=2e-6,         # Amplifier CR time constant (s)
@@ -159,7 +159,7 @@ The function returns a 12-element tuple. This allows inspection of the signal at
 | **v3** | $e^-$ | **Dark Noise:** Thermionic noise added (if enabled). |
 | **v4** | V | **PMT Output:** Transimpedance conversion to voltage. |
 | **v5** | V | **Thermal Noise:** Electronic white noise added (if enabled). |
-| **v6** | V | **Preamplifier:** Post-RC filter signal (if enabled). |
+| **v6** | V | **Preamplifier:** Charge-sensitive preamplifier output, integrated anode charge (if enabled). |
 | **v7** | V | **Shaper:** Post-CR$^n$ fast amplifier signal (if enabled). |
 | **v8** | V | **ADC:** Final output after filtering, quantization & saturation (if enabled). |
 | **y0** | — | Auxiliary output (channel-level intermediate). |
@@ -169,15 +169,17 @@ The function returns a 12-element tuple. This allows inspection of the signal at
 
 ## ⚙️ Configuration Parameters
 
+The default values describe an experimentally calibrated TDCR liquid scintillation counter: Hamamatsu R331-05 photomultipliers (gain $G_0 = 20\cdot10^6$ on $C = 5$ pF, i.e. 0.64 V per photoelectron charge, spread $	au_S = 2.23$ ns, quantum efficiency 0.25), a CAEN DT5751 digitizer (1 GS/s, 10 bits, ±0.5 V), and a ⁵⁵Fe source in Ultima Gold described by a double-exponential light pulse ($	au_1 = 4.6$ ns, $	au_2 = 120$ ns, delayed fraction $p_2 = 0.10$, light yield $L = 5.11$ keV⁻¹). For toluene-based cocktails, $	au_1 pprox 3.6$ ns and $L pprox 8$ keV⁻¹ are typical.
+
 ### 1\. Source & Timing
 
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `Y` | array | `None` | Energy deposition samples (keV). |
 | `arrival_times` | array / bool | `False` | Explicit particle arrival times (s). If `False`, times are drawn from a Poisson process at rate `lambda_`. |
-| `tN` | float | `20e-6` | Total simulation duration (s). |
+| `tN` | float | `1e-4` | Total simulation duration (s). |
 | `lambda_` | float | `1e4` | Input count rate for random arrivals (s$^{-1}$). |
-| `fS` | float | `1e8` | Sampling frequency (Hz). |
+| `fS` | float | `1e9` | Sampling frequency (Hz). |
 
 ### 2\. Physics & Scintillation
 
@@ -187,14 +189,14 @@ The function returns a 12-element tuple. This allows inspection of the signal at
 | `tau1` | float | `4.6e-9` | Decay constant for the **prompt** component (s). |
 | `tau2` | float | `120e-9` | Characteristic time of the **delayed** component (s). Sets the decay time of a Voltz bimolecular kinetics $1/(1+t/\tau_2)^2$ if `TTA_kinetics=True`, or a plain exponential if `TTA_kinetics=False`. |
 | `F` | float | `1` | Fano factor of the scintillator. |
-| `L` | float | `5` | Scintillation light yield (photons/keV). |
+| `L` | float | `5.11` | Scintillation light yield (photons/keV). |
 | `quenching` | bool | `False` | Enable Birks ionisation quenching (Sn→S1 internal conversion) of the **prompt** yield only. See `kB`. |
-| `kB` | float | `0.01` | Birks constant (cm/MeV), used only if `quenching=True`. |
-| `TTA_yield` | bool | `True` | Delayed-**yield** model selector. If `True`, use the dE/dx-dependent triplet-triplet-annihilation model (`Sd`, `kd`); if `False`, fall back to the legacy fixed-fraction model (`p2`). Independent of `TTA_kinetics`. |
-| `TTA_kinetics` | bool | `True` | Delayed-**time-shape** model selector. If `True`, use Voltz bimolecular kinetics $1/(1+t/\tau_2)^2$; if `False`, use a plain exponential (decay time `tau2`). Independent of `TTA_yield`, so any combination is valid (e.g. fixed-fraction yield with Voltz kinetics). |
+| `kB` | float | `0.008` | Birks constant (cm/MeV), used only if `quenching=True`. |
+| `TTA_yield` | bool | `False` | Delayed-**yield** model selector. If `True`, use the dE/dx-dependent triplet-triplet-annihilation model (`Sd`, `kd`); if `False`, use a fixed fraction `p2` of the prompt yield. Independent of `TTA_kinetics`. |
+| `TTA_kinetics` | bool | `False` | Delayed-**time-shape** model selector. If `True`, use Voltz bimolecular kinetics $1/(1+t/\tau_2)^2$; if `False`, use a plain exponential (decay time `tau2`). Independent of `TTA_yield`, so any combination is valid (e.g. fixed-fraction yield with Voltz kinetics). |
 | `Sd` | float | `0.005` | TTA efficiency factor (delayed photons/keV in the low dE/dx limit), used only if `TTA_yield=True`. |
 | `kd` | float | `0.01` | Saturation constant of the triplet interaction density (cm/MeV), used only if `TTA_yield=True`. |
-| `p2` | float | `0.1` | Fraction of the prompt yield converted to delayed fluorescence ($0 \le p2 \le 1$), used only if `TTA_yield=False`. |
+| `p2` | float | `0.1` | Delayed fluorescence emitted in addition to the prompt light, as a fraction of the prompt yield ($0 \le p2 \le 1$), used only if `TTA_yield=False`. |
 | `nE` | int | `100` | Number of points used to discretize the Birks (`quenching`) and TTA integrals. |
 
 See [docs/photophysics_model.md](docs/photophysics_model.md) for the full mathematical model, including the electron stopping-power model and the discrete-time hazard functions used for the stochastic photon simulation.
@@ -207,7 +209,7 @@ See [docs/photophysics_model.md](docs/photophysics_model.md) for the full mathem
 | `G0` | float | `20e6` | PMT gain. |
 | `sigma_G` | float | `0` | Relative standard deviation of the PMT gain (fraction of `G0`). |
 | `I` | float | `−1` | Voltage inverter factor (+1 or −1). |
-| `tauS` | float | `10e-9` | Charge bunch spreading time (s). |
+| `tauS` | float | `2.23e-9` | Charge bunch spreading time (s). |
 | `darkNoise` | bool | `False` | Enable thermionic dark noise. |
 | `fD` | float | `1e-4` | Dark noise count rate (s$^{-1}$). |
 | `afterPulses` | bool | `False` | Enable after-pulses. |
@@ -220,10 +222,10 @@ See [docs/photophysics_model.md](docs/photophysics_model.md) for the full mathem
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `electronicNoise` | bool | `False` | Enable Johnson-Nyquist noise. |
-| `sigmaRMS` | float | `0.0` | RMS value of electronic noise (V). |
-| `pream` | bool | `False` | Enable RC preamplifier simulation. |
-| `G1` | float | `1` | Preamplifier gain. |
-| `tauRC` | float | `1e-3` | Preamplifier RC time constant (s). |
+| `sigmaRMS` | float | `0.01` | RMS value of electronic noise added to the anode signal (V). |
+| `pream` | bool | `False` | Enable the charge-sensitive preamplifier: the anode charge is integrated and decays with `tauRC`, so each photoelectron gives a step of `G1*G0*e/C`. |
+| `G1` | float | `1` | Preamplifier charge gain $C/C_f$. |
+| `tauRC` | float | `1e-3` | Preamplifier feedback decay time $R_f C_f$ (s). |
 | `ampli` | bool | `False` | Enable fast amplifier (shaper). |
 | `G2` | float | `1` | Fast amplifier gain. |
 | `tauCR` | float | `2e-6` | Fast amplifier CR time constant (s). |
@@ -234,9 +236,9 @@ See [docs/photophysics_model.md](docs/photophysics_model.md) for the full mathem
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `digitization` | bool | `False` | Enable ADC simulation stage. |
-| `fc` | float | `4e7` | Anti-aliasing filter cut-off frequency (Hz). |
-| `R` | int | `14` | ADC resolution (bits). |
-| `Vs` | float | `2` | Dynamic range / saturation voltage (V). |
+| `fc` | float | `4e8` | Anti-aliasing filter cut-off frequency (Hz). |
+| `R` | int | `10` | ADC resolution (bits). |
+| `Vs` | float | `0.5` | Dynamic range / saturation voltage (±V). |
 
 -----
 

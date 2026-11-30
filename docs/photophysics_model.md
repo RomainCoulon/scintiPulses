@@ -106,7 +106,7 @@ $$
 
 implemented as `birks_quenched_energy(Y, kB, nE)` (numerical trapezoidal integration over `nE`
 points). $k_B$ is the Birks constant in cm/MeV; typical organic-scintillator values are in the
-range $0.006$–$0.015$ cm/MeV (default `kB=0.01`).
+range $0.006$–$0.015$ cm/MeV (default `kB=0.008`).
 
 The mean number of **prompt** photons for an event of energy $Y$ is then
 
@@ -132,7 +132,7 @@ Voltz kinetics, if the saturating dE/dx-dependence of the yield is not identifia
 available data (as for a beta spectrum, where the LET range is narrow) but the heavier-tailed
 Voltz time shape is still preferred over a plain exponential.
 
-### 4.1 Yield model A: TTA saturating model (`TTA_yield=True`, default)
+### 4.1 Yield model A: TTA saturating model (`TTA_yield=True`)
 
 The delayed channel is fed by triplet states produced along the track. At high ionisation
 density the local triplet population saturates (triplets start interacting with each other
@@ -158,9 +158,9 @@ deposited energy, densely-ionising particles (e.g. alphas) produce proportionall
 light than sparsely-ionising ones (e.g. betas) at the same total energy — the qualitative
 behaviour used for pulse-shape discrimination in real detectors.
 
-### 4.2 Yield model B: legacy fixed-fraction model (`TTA_yield=False`)
+### 4.2 Yield model B: fixed-fraction model (`TTA_yield=False`, default)
 
-For backward compatibility, when a minimal model is preferred, or when the saturating dE/dx
+When a minimal model is preferred, or when the saturating dE/dx
 dependence of §4.1 is not identifiable from the available calibration data (e.g. a beta spectrum,
 whose LET range is too narrow to separate `Sd` from `kd`), the delayed yield can instead be a
 fixed fraction of the prompt yield:
@@ -174,7 +174,7 @@ $$
 The *time shape* of the delayed emission is set independently by the `TTA_kinetics` flag, and can
 be paired with either yield model above:
 
-- **`TTA_kinetics=False`**: plain exponential decay, time constant $\tau_2$ — the classic "double
+- **`TTA_kinetics=False`** (default): plain exponential decay, time constant $\tau_2$ — the classic "double
   exponential" pulse model (prompt + delayed, both exponential):
 
 $$

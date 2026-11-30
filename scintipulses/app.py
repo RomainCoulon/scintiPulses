@@ -103,7 +103,7 @@ PARAMS = {p.key: p for p in [
     Param("nChannel", "Photodetector channels", 1, "", 1, 1, min=1, max=16, integer=True,
           help="Number of photodetectors sharing the scintillation light "
                "(e.g. 2 for a coincidence counter, 3 for a TDCR counter)."),
-    Param("L", "Light yield", 5.0, "photons/keV", 1.0, 0.5,
+    Param("L", "Light yield", 5.11, "photons/keV", 1.0, 0.5,
           help="Mean number of prompt scintillation photons per keV of (quenched) deposited energy."),
     Param("F", "Fano factor", 1.0, "", 1.0, 0.1, min=0.01,
           help="F = 1: Poisson photon statistics. Otherwise the number of excited states follows "
@@ -113,14 +113,15 @@ PARAMS = {p.key: p for p in [
     Param("tau2", "Delayed time constant τ₂", 120.0, "ns", 1e-9, 5.0, min=1e-3,
           help="Characteristic time of the delayed (TTA) component: decay time of the exponential, "
                "or time constant of the Voltz kinetics 1/(1+t/τ₂)²."),
-    Param("kB", "Birks constant kB", 0.01, "cm/MeV", 1.0, 0.001, fmt="%.4f",
+    Param("kB", "Birks constant kB", 0.008, "cm/MeV", 1.0, 0.001, fmt="%.4f",
           help="Birks ionisation-quenching constant (prompt channel only)."),
     Param("Sd", "TTA efficiency Sd", 0.005, "photons/keV", 1.0, 0.001, fmt="%.4f",
           help="Delayed photons per keV in the low-dE/dx limit."),
     Param("kd", "TTA saturation kd", 0.01, "cm/MeV", 1.0, 0.001, fmt="%.4f",
           help="Saturation constant of the local triplet interaction density."),
     Param("p2", "Delayed fraction p₂", 0.1, "", 1.0, 0.01, max=1.0, fmt="%.3f",
-          help="Fixed fraction of the prompt yield emitted as delayed light (legacy model)."),
+          help="Delayed light emitted in addition to the prompt light, as a fraction of the prompt yield "
+               "(double-exponential model, used when the dE/dx-dependent TTA yield is off)."),
     Param("nE", "Integration points nE", 100, "", 1, 10, min=2, max=10_000, integer=True,
           help="Number of points used to discretise the Birks and TTA integrals."),
     # --- Photodetector ---------------------------------------------------------
@@ -144,10 +145,13 @@ PARAMS = {p.key: p for p in [
           help="Rate of thermionic (dark) single-electron pulses, per channel."),
     # --- Analog electronics ----------------------------------------------------
     Param("sigmaRMS", "Noise RMS", 10.0, "mV", 1e-3, 1.0,
-          help="RMS amplitude of the Johnson–Nyquist white noise."),
-    Param("G1", "Preamplifier gain G₁", 1.0, "", 1.0, 0.1, min=None),
-    Param("tauRC", "Preamplifier τ_RC", 1000.0, "µs", 1e-6, 10.0, min=1e-6,
-          help="RC time constant of the charge preamplifier."),
+          help="RMS amplitude of the Johnson–Nyquist white noise added to the anode signal. "
+               "A charge-sensitive preamplifier integrates it together with the signal."),
+    Param("G1", "Preamplifier charge gain G₁", 1.0, "", 1.0, 0.1, min=None,
+          help="C / C_f: anode capacitance over feedback capacitance. "
+               "Each photoelectron gives a step of G₁ × G₀ × e / C."),
+    Param("tauRC", "Preamplifier decay τ_RC", 1000.0, "µs", 1e-6, 10.0, min=1e-6,
+          help="Discharge time constant R_f × C_f of the preamplifier feedback."),
     Param("G2", "Shaper gain G₂", 1.0, "", 1.0, 0.1, min=None),
     Param("tauCR", "Shaper τ_CR", 2.0, "µs", 1e-6, 0.1, min=1e-6,
           help="CR time constant of the fast amplifier (differentiator)."),
@@ -166,15 +170,16 @@ PARAMS = {p.key: p for p in [
 FLAGS = {
     "quenching": (False, "Birks ionisation quenching",
                   "Reduce the prompt yield to the Birks-quenched energy (electron stopping power: Bethe + Joy–Luo)."),
-    "TTA_yield": (True, "dE/dx-dependent TTA yield",
+    "TTA_yield": (False, "dE/dx-dependent TTA yield",
                   "On: delayed yield from the triplet–triplet annihilation model (Sd, kd). "
-                  "Off: legacy fixed fraction p₂ of the prompt yield."),
-    "TTA_kinetics": (True, "Voltz bimolecular kinetics",
+                  "Off: fixed fraction p₂ of the prompt yield (double-exponential model)."),
+    "TTA_kinetics": (False, "Voltz bimolecular kinetics",
                      "On: delayed light follows 1/(1+t/τ₂)². Off: plain exponential of decay time τ₂."),
     "afterPulses": (False, "After-pulses", "Add PMT after-pulses."),
     "darkNoise": (False, "Dark counts", "Add thermionic single-electron noise."),
     "electronicNoise": (False, "Thermal noise", "Add Gaussian white (Johnson–Nyquist) noise."),
-    "pream": (False, "Preamplifier (RC)", "Filter the signal through an RC charge preamplifier."),
+    "pream": (False, "Charge preamplifier",
+              "Integrate the anode charge in a charge-sensitive preamplifier (decay time τ_RC)."),
     "ampli": (False, "Shaper (CRⁿ)", "Filter the signal through a CRⁿ fast amplifier."),
     "digitization": (False, "Digitizer (ADC)", "Anti-aliasing filter, quantisation and saturation."),
 }
@@ -208,13 +213,15 @@ PRESETS = {
         "t_mode": "Poisson process", "lambda_": 1e6, "tN": 10.0, "fS": 500.0,
         "e_mode": "Uniform", "e_lo": 5.0, "e_hi": 50.0,
     },
-    "Three-PMT coincidence (TDCR-like)": {"nChannel": 3, "tN": 0.5, "e_list": "20"},
+    "Three-PMT TDCR counter — 2 keV event": {
+        "nChannel": 3, "tN": 0.1, "e_list": "2", "t_list": "5", "L": 8.0,
+    },
     "Shaped pulse — preamplifier + CR² shaper": {
         "tN": 5.0, "fS": 500.0, "t_list": "100", "pream": True, "tauRC": 50.0,
         "ampli": True, "tauCR": 0.2, "nCR": 2,
     },
-    "Legacy double-exponential model": {
-        "TTA_yield": False, "TTA_kinetics": False, "p2": 0.2, "e_list": "50",
+    "TTA model — dE/dx yield + Voltz kinetics": {
+        "TTA_yield": True, "TTA_kinetics": True, "e_list": "50",
     },
 }
 
@@ -226,7 +233,7 @@ STAGES = [
     ("v3", "Dark counts", "With dark counts", "count", "darkNoise"),
     ("v4", "PMT anode", "PMT anode voltage", "volt", None),
     ("v5", "Thermal noise", "With thermal noise", "volt", "electronicNoise"),
-    ("v6", "Preamp RC", "Preamplifier output", "volt", "pream"),
+    ("v6", "Preamp", "Charge preamplifier output", "volt", "pream"),
     ("v7", "Shaper CRⁿ", "Shaper output", "volt", "ampli"),
     ("v8", "ADC", "Digitized signal", "volt", "digitization"),
 ]
@@ -582,7 +589,8 @@ def estimate_cost(kw: dict, espec: dict, tspec: dict) -> dict:
     seconds = 8e-6 * iters * (1 + 0.1 * (kw["nChannel"] - 1))
     n_y = max(espec.get("n", 0), n_ev)
     seconds += 3.5e-6 * n_y * kw["nE"] * (int(kw["quenching"]) + int(kw["TTA_yield"]))
-    seconds += 1.2e-6 * n * kw["nChannel"] * (int(kw["pream"]) + int(kw["ampli"]) * kw["nCR"])
+    seconds += 1.2e-6 * n * kw["nChannel"] * int(kw["ampli"]) * kw["nCR"]   # CR stages: Python loop
+    seconds += 2e-8 * n * kw["nChannel"] * int(kw["pream"])                 # charge preamp: vectorised
     if kw["afterPulses"]:
         seconds += 1e-6 * n * kw["nChannel"] + 2e-4 * min(n * kw["nChannel"], n_ev * 50)
     return {"samples": n, "events": n_ev, "seconds": seconds + 0.01}
@@ -1279,7 +1287,7 @@ with tab_help:
 | `v3` | + thermionic dark counts | e⁻ / sample |
 | `v4` | PMT anode voltage (charge spreading τ_S, capacitance C, polarity) | V |
 | `v5` | + Johnson–Nyquist thermal noise | V |
-| `v6` | RC preamplifier | V |
+| `v6` | Charge-sensitive preamplifier (integrates the anode charge, decay τ_RC) | V |
 | `v7` | CRⁿ fast shaper | V |
 | `v8` | Digitizer: anti-aliasing filter, quantisation, saturation | V |
 
