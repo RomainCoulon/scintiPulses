@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 import codecs
 import os
 
-VERSION = "3.5"
+VERSION = "4.0"
 
 DESCRIPTION = "scintiPulses"
 
