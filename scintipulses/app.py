@@ -50,7 +50,7 @@ _core = _load_core()
 simulate = _core.scintiPulses
 birks_quenched_energy = _core.birks_quenched_energy
 stopping_power_electron = _core.stopping_power_electron
-tta_delayed_yield = _core.tta_delayed_yield
+tta_reservoir = _core.tta_reservoir
 
 ASSETS = Path(__file__).resolve().with_name("assets")
 LOGO = ASSETS / "logo.jpg"
@@ -112,18 +112,21 @@ PARAMS = {p.key: p for p in [
           help="Exponential decay time of the prompt fluorescence (S₁ → S₀)."),
     Param("tau2", "Delayed time constant τ₂", 120.0, "ns", 1e-9, 5.0, min=1e-3,
           help="Characteristic time of the delayed (TTA) component: decay time of the exponential, "
-               "or time constant of the Voltz kinetics 1/(1+t/τ₂)²."),
+               "or reference time τ_d of the King–Voltz law (1+t/τ₂)^(−3/2), a shape parameter."),
     Param("kB", "Birks constant kB", 0.008, "cm/MeV", 1.0, 0.001, fmt="%.4f",
-          help="Birks ionisation-quenching constant (prompt channel only)."),
-    Param("Sd", "TTA efficiency Sd", 0.005, "photons/keV", 1.0, 0.001, fmt="%.4f",
-          help="Delayed photons per keV in the low-dE/dx limit."),
-    Param("kd", "TTA saturation kd", 0.01, "cm/MeV", 1.0, 0.001, fmt="%.4f",
-          help="Saturation constant of the local triplet interaction density."),
+          help="Birks ionisation-quenching constant (prompt channel only; the TTA reservoir Ψ does not depend on it)."),
+    Param("eta", "Delayed amplitude η", 0.1, "", 1.0, 0.01, fmt="%.3f",
+          help="Delayed-fluorescence amplitude, as a fraction of the TTA reservoir Ψ(E): "
+               "mean delayed photons = L × η × Ψ(E)."),
+    Param("Sa", "Saturation stopping power Sₐ", 0.0, "keV/cm", 1.0, 100.0, fmt="%.1f",
+          help="Stopping power at which triplet annihilation wins over first-order quenching, in "
+               "φ_TTA(β) = 1 − ln(1+β)/β with β = S(E)/Sₐ. 0 gives the linear reservoir Ψ(E) = E; "
+               "about 1667 keV/cm is literature-typical."),
     Param("p2", "Delayed fraction p₂", 0.1, "", 1.0, 0.01, max=1.0, fmt="%.3f",
           help="Delayed light emitted in addition to the prompt light, as a fraction of the prompt yield "
-               "(double-exponential model, used when the dE/dx-dependent TTA yield is off)."),
+               "(double-exponential model, used when the TTA reservoir yield is off)."),
     Param("nE", "Integration points nE", 100, "", 1, 10, min=2, max=10_000, integer=True,
-          help="Number of points used to discretise the Birks and TTA integrals."),
+          help="Number of points used to discretise the Birks and TTA reservoir integrals."),
     # --- Photodetector ---------------------------------------------------------
     Param("rendQ", "Quantum efficiency", 25.0, "%", 0.01, 1.0, max=100.0,
           help="Probability that a scintillation photon yields a photoelectron."),
@@ -170,11 +173,12 @@ PARAMS = {p.key: p for p in [
 FLAGS = {
     "quenching": (False, "Birks ionisation quenching",
                   "Reduce the prompt yield to the Birks-quenched energy (electron stopping power: Bethe + Joy–Luo)."),
-    "TTA_yield": (False, "dE/dx-dependent TTA yield",
-                  "On: delayed yield from the triplet–triplet annihilation model (Sd, kd). "
+    "TTA_yield": (False, "TTA reservoir yield Ψ(E)",
+                  "On: delayed yield L·η·Ψ(E) from the triplet–triplet annihilation reservoir, independent of kB. "
                   "Off: fixed fraction p₂ of the prompt yield (double-exponential model)."),
-    "TTA_kinetics": (False, "Voltz bimolecular kinetics",
-                     "On: delayed light follows 1/(1+t/τ₂)². Off: plain exponential of decay time τ₂."),
+    "TTA_kinetics": (False, "King–Voltz kinetics",
+                     "On: diffusion-controlled arrival law, emission ∝ (1+t/τ₂)^(−3/2). "
+                     "Off: plain exponential of decay time τ₂."),
     "afterPulses": (False, "After-pulses", "Add PMT after-pulses."),
     "darkNoise": (False, "Dark counts", "Add thermionic single-electron noise."),
     "electronicNoise": (False, "Thermal noise", "Add Gaussian white (Johnson–Nyquist) noise."),
@@ -188,7 +192,7 @@ FLAGS = {
 CODE_GROUPS = [
     ("Source & timing", ["tN", "fS", "lambda_"]),
     ("Scintillator", ["nChannel", "L", "F", "tau1", "tau2", "quenching", "kB",
-                      "TTA_yield", "TTA_kinetics", "Sd", "kd", "p2", "nE"]),
+                      "TTA_yield", "TTA_kinetics", "eta", "Sa", "p2", "nE"]),
     ("Photodetector", ["rendQ", "C", "G0", "sigma_G", "I", "tauS", "afterPulses", "pA",
                        "tauA", "sigmaA", "darkNoise", "fD"]),
     ("Analog electronics", ["electronicNoise", "sigmaRMS", "pream", "G1", "tauRC",
@@ -220,8 +224,8 @@ PRESETS = {
         "tN": 5.0, "fS": 500.0, "t_list": "100", "pream": True, "tauRC": 50.0,
         "ampli": True, "tauCR": 0.2, "nCR": 2,
     },
-    "TTA model — dE/dx yield + Voltz kinetics": {
-        "TTA_yield": True, "TTA_kinetics": True, "e_list": "50",
+    "TTA model — King–Voltz kinetics + saturating reservoir": {
+        "TTA_yield": True, "TTA_kinetics": True, "Sa": 1667.0, "tN": 2.0, "e_list": "5",
     },
 }
 
@@ -588,7 +592,7 @@ def estimate_cost(kw: dict, espec: dict, tspec: dict) -> dict:
         iters = sum(2 * (n - t * kw["fS"]) for t in inside)
     seconds = 8e-6 * iters * (1 + 0.1 * (kw["nChannel"] - 1))
     n_y = max(espec.get("n", 0), n_ev)
-    seconds += 3.5e-6 * n_y * kw["nE"] * (int(kw["quenching"]) + int(kw["TTA_yield"]))
+    seconds += 3.5e-6 * n_y * kw["nE"] * (int(kw["quenching"]) + int(kw["TTA_yield"] and kw["Sa"] > 0))
     seconds += 1.2e-6 * n * kw["nChannel"] * int(kw["ampli"]) * kw["nCR"]   # CR stages: Python loop
     seconds += 2e-8 * n * kw["nChannel"] * int(kw["pream"])                 # charge preamp: vectorised
     if kw["afterPulses"]:
@@ -722,12 +726,12 @@ def waveforms_npz(res: dict) -> bytes:
 # Physics preview (analytic, no stochastic run)
 # =============================================================================
 @st.cache_data(show_spinner=False)
-def yield_curves(kB, Sd, kd, nE, L, p2, quenching, TTA_yield):
+def yield_curves(kB, eta, Sa, nE, L, p2, quenching, TTA_yield):
     E = np.logspace(0, np.log10(2000), 40)
     dedx = np.array([stopping_power_electron(e * 1e3) for e in E])
     qf = np.array([birks_quenched_energy(e, kB, nE) / e for e in E]) if quenching else np.ones_like(E)
     if TTA_yield:
-        dly = np.array([tta_delayed_yield(e, Sd, kd, nE) / e for e in E])
+        dly = L * eta * np.array([tta_reservoir(e, Sa, nE) / e for e in E])
     else:
         dly = p2 * L * qf
     return E, dedx, qf, dly
@@ -738,7 +742,10 @@ def mean_yields(E, kw_items):
     kw = dict(kw_items)
     Eq = birks_quenched_energy(E, kw["kB"], kw["nE"]) if kw["quenching"] else E
     n_prompt = Eq * kw["L"]
-    n_delayed = tta_delayed_yield(E, kw["Sd"], kw["kd"], kw["nE"]) if kw["TTA_yield"] else kw["p2"] * n_prompt
+    if kw["TTA_yield"]:
+        n_delayed = kw["L"] * kw["eta"] * tta_reservoir(E, kw["Sa"], kw["nE"])
+    else:
+        n_delayed = kw["p2"] * n_prompt
     return Eq, n_prompt, n_delayed
 
 
@@ -882,8 +889,8 @@ with st.sidebar:
         st.markdown("**Delayed light** · yield model")
         tta = flag("TTA_yield")
         c1, c2 = st.columns(2, vertical_alignment="bottom")
-        number("Sd", disabled=not tta, container=c1)
-        number("kd", disabled=not tta, container=c2)
+        number("eta", disabled=not tta, container=c1)
+        number("Sa", disabled=not tta, container=c2)
         number("p2", disabled=tta)
         st.markdown("**Delayed light** · time shape")
         flag("TTA_kinetics")
@@ -1169,7 +1176,7 @@ def _light_model() -> None:
     E_prev = c1.number_input("Electron energy (keV)", min_value=0.01, value=max(first_E, 0.01), step=1.0,
                              key=f"lm_E_{first_E}")
     log_y = c2.toggle("Logarithmic intensity axis", value=True, key="lm_log")
-    model_keys = ("kB", "Sd", "kd", "nE", "L", "p2", "quenching", "TTA_yield")
+    model_keys = ("kB", "eta", "Sa", "nE", "L", "p2", "quenching", "TTA_yield")
     Eq, n_p, n_d = mean_yields(E_prev, tuple((k, kw[k]) for k in model_keys))
     m = st.columns(4)
     m[0].metric("Quenched energy", f"{Eq:.4g} keV", border=True,
@@ -1183,7 +1190,10 @@ def _light_model() -> None:
     tau1, tau2 = kw["tau1"], kw["tau2"]
     tt = np.linspace(0, max(10 * tau1, 8 * tau2), 2000)
     prompt = n_p / tau1 * np.exp(-tt / tau1)
-    delayed = (n_d / tau2 / (1 + tt / tau2) ** 2) if kw["TTA_kinetics"] else (n_d / tau2 * np.exp(-tt / tau2))
+    if kw["TTA_kinetics"]:  # King–Voltz arrival law, survival (1+t/τ₂)^(−1/2)
+        delayed = n_d / (2 * tau2) * (1 + tt / tau2) ** -1.5
+    else:
+        delayed = n_d / tau2 * np.exp(-tt / tau2)
     ts, tu = time_unit(tt[-1])
     pfig = go.Figure()
     for name, y, col, dash in (("Total", prompt + delayed, palette()[0], "solid"),
@@ -1193,7 +1203,7 @@ def _light_model() -> None:
                                   line=dict(color=col, width=2, dash=dash),
                                   hovertemplate="%{y:.4g} photons/ns<extra>" + name + "</extra>"))
     st.markdown(f"**Light emission for one {E_prev:g} keV electron** — "
-                f"{'Voltz bimolecular' if kw['TTA_kinetics'] else 'exponential'} delayed kinetics")
+                f"{'King–Voltz' if kw['TTA_kinetics'] else 'exponential'} delayed kinetics")
     pfig.update_xaxes(title_text=f"Time after interaction ({tu})")
     pfig.update_yaxes(title_text="Photon emission rate (photons/ns)", type="log" if log_y else "linear")
     if log_y:
@@ -1203,7 +1213,7 @@ def _light_model() -> None:
                               exponentformat="power")
     show_fig(style_fig(pfig, 380))
 
-    E_grid, dedx, qf, dly = yield_curves(kw["kB"], kw["Sd"], kw["kd"], kw["nE"], kw["L"], kw["p2"],
+    E_grid, dedx, qf, dly = yield_curves(kw["kB"], kw["eta"], kw["Sa"], kw["nE"], kw["L"], kw["p2"],
                                          kw["quenching"], kw["TTA_yield"])
     cols = st.columns(3)
     for col, (title, y, ytitle, ci) in zip(cols, (
@@ -1295,7 +1305,7 @@ with tab_help:
 - The estimated run time is shown under the stage bar. The cost grows with
   *(number of events) × (number of samples)*: for long frames, lower the sampling rate.
 - Use a **fixed seed** to compare parameter changes on identical random draws.
-- The *Light model* tab is instant: use it to tune τ₁, τ₂, kB, Sd, kd before running.
+- The *Light model* tab is instant: use it to tune τ₁, τ₂, kB, η, Sₐ before running.
 
 #### Citation
 If you use scintiPulses in your research, please cite: *Simulation of scintillation detector signals*,

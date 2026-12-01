@@ -176,45 +176,66 @@ def birks_quenched_energy(E, kB, nE=100):
     q = _trapezoid(f, e_dis)  # eV
     return q * 1e-3  # keV
 
-def tta_delayed_yield(E, Sd, kd, nE=100):
+def phi_tta(beta):
     """
-    Mean number of delayed (TTA) photons produced by an electron of initial
-    energy E fully stopped in the scintillator, through a Birks-like
-    saturating model of the local triplet interaction density.
+    Ultimate triplet-triplet annihilation yield of a triplet population depleted simultaneously by
+    first-order quenching and by bimolecular annihilation, taken over the complete decay
+    (King and Voltz, 1966; Birks, 1964):
 
-    Note this is a distinct mechanism from Birks' ionisation quenching
-    (see birks_quenched_energy): Birks' kB quenches the Sn->S1 internal
-    conversion feeding the *prompt* singlet population, whereas Sd/kd here
-    govern how much of the deposited energy ends up producing triplets
-    that later undergo triplet-triplet annihilation (T1+T1->S1) and
-    contribute to the *delayed* component. The saturation with kd reflects
-    that, at high dE/dx, the local triplet population itself saturates.
+        phi_TTA(beta) = 1 - ln(1 + beta)/beta,   beta = S(E)/Sa
 
-    mu_delayed(E) = integral_0^E [Sd*dE/dx] / [1 + kd*dE/dx] dE
+    It saturates to 1 on dense tracks (beta >> 1) and falls off linearly as beta/2 on sparse ones.
+
+    Parameters
+    ----------
+    beta : float or numpy array
+        Stopping power in units of the saturation stopping power Sa.
+
+    Returns
+    -------
+    float or numpy array
+        TTA yield, between 0 and 1.
+    """
+    beta = np.asarray(beta, dtype=float)
+    small = beta < 1e-6
+    safe = np.where(small, 1.0, beta)
+    return np.where(small, beta / 2, 1 - np.log1p(safe) / safe)
+
+def tta_reservoir(E, Sa, nE=100):
+    """
+    Energy reservoir available to delayed (TTA) emission for an electron of initial energy E fully
+    stopped in the scintillator, built by integrating the ultimate TTA yield along the track:
+
+        Psi(E) = integral_0^E phi_TTA(S(E')/Sa) dE'
+
+    It does not depend on the Birks constant kB. In the fully saturated limit Sa -> 0, phi_TTA -> 1 and
+    Psi(E) = E (the linear reservoir of Dutsov et al., 2021), which is what Sa = 0 returns.
+
+    The saturation stopping power follows from the local triplet concentration along the track,
+    Sa = 4*Wion*Ac*kq/(3*gamma); literature-typical values (Wion = 25 eV, Ac = 1e-13 cm2,
+    kq = 5e6 s-1, gamma = 1e-11 cm3/s) give Sa of about 1667 keV/cm.
 
     Parameters
     ----------
     E : float
         Deposited (initial) energy of the electron in keV.
-    Sd : float
-        TTA efficiency factor (delayed photons per keV in the low dE/dx limit).
-    kd : float
-        Saturation constant of the triplet interaction density, in cm/MeV.
+    Sa : float
+        Saturation stopping power in keV/cm. Sa <= 0 gives the linear reservoir Psi(E) = E.
     nE : integer, optional
         Number of points used to discretize the integral. The default is 100.
 
     Returns
     -------
     float
-        Mean number of delayed (TTA) photons.
+        Reservoir Psi(E) in keV.
     """
-    if E <= 0 or Sd <= 0:
+    if E <= 0:
         return 0.0
+    if Sa <= 0:
+        return float(E)
     e_dis = np.linspace(0, E * 1e3, nE)  # eV
-    S = np.array([stopping_power_electron(e) for e in e_dis])  # MeV/cm
-    f = Sd * S / (1 + kd * S)
-    mu = _trapezoid(f, e_dis) * 1e-3  # same eV->keV-equivalent scaling as birks_quenched_energy
-    return mu
+    S = np.array([stopping_power_electron(e) for e in e_dis]) * 1e3  # keV/cm
+    return _trapezoid(phi_tta(S / Sa), e_dis) * 1e-3  # keV
 
 def cr_filter(v, tau, dt):
     """
@@ -241,7 +262,7 @@ def cr_filter(v, tau, dt):
 def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
                                  tau1 = 4.6e-9, tau2 = 120e-9, p2 = 0.1,
                                  quenching = False, kB = 0.008, nE = 100,
-                                 TTA_yield = False, TTA_kinetics = False, Sd = 0.005, kd = 0.01,
+                                 TTA_yield = False, TTA_kinetics = False, eta = 0.1, Sa = 0,
                                  F=1, lambda_ = 1e4, L = 5.11, C = 5e-12, G0=20e6, sigma_G = 0, I=-1,
                                  tauS = 2.23e-9, rendQ = 0.25,
                                  afterPulses = False, pA = 1e-3, tauA = 5e-6, sigmaA = 1e-6,
@@ -271,38 +292,43 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
     tau1 : float, optional
         decay period of the prompt fluorescence in s. The default is 4.6 ns (Ultima Gold; about 3.6 ns for toluene).
     tau2 : float, optional
-        characteristic time of the delayed fluorescence through TTA (T1+T1->S1) transition in s. If TTA_kinetics=True, the
-        delayed component does not decay exponentially: it follows the Voltz bimolecular kinetics 1/(1+t/tau2)^2, the exact
-        shape of a triplet population undergoing pure second-order (diffusion-free) annihilation. If TTA_kinetics=False,
-        tau2 instead sets the decay time of a plain exponential delayed component (the original "double exponential"
-        model). The default is 120 ns (exponential kinetics).
+        characteristic time of the delayed fluorescence through TTA (T1+T1->S1) transition in s. If TTA_kinetics=True,
+        tau2 is the reference time tau_d of the King-Voltz arrival law of the delayed light (see TTA_kinetics): a shape
+        parameter, not a decay time. If TTA_kinetics=False, tau2 is the decay time of a plain exponential delayed
+        component (the "double exponential" model). The default is 120 ns (exponential kinetics).
     p2 : float, optional
         only used when TTA_yield=False: fixed fraction of the total (prompt) light yield converted into delayed
         fluorescence, mean_n_s_delayed = p2*Nph (the double-exponential, fixed-fraction model). The default is 0.1.
     quenching : boolean, optional
-        reduce the prompt fluorescence yield to the Birks-quenched energy Eq(Y,kB), i.e. ionisation quenching of the
-        Sn->S1 internal-conversion pathway feeding the prompt singlet population. This is a distinct mechanism from the
-        delayed (TTA) channel below and does not feed it. The default is False.
+        reduce the prompt fluorescence yield to the Birks-quenched energy Q(Y,kB), i.e. ionisation quenching of the
+        Sn->S1 internal-conversion pathway feeding the prompt singlet population. With TTA_yield=True the delayed
+        channel draws on its own reservoir Psi(Y), which does not depend on kB. The default is False.
     kB : float, optional
         Birks constant in cm/MeV, used only when quenching=True. The default is 0.008 cm/MeV.
     nE : integer, optional
-        number of points used to discretize the Birks quenching integral Eq(Y,kB) and the TTA integral mu_delayed(Y,Sd,kd)
+        number of points used to discretize the Birks quenching integral Q(Y,kB) and the TTA reservoir integral Psi(Y,Sa)
         below. The default is 100.
     TTA_yield : boolean, optional
-        selects the model used for the mean number of delayed photons per event. If True, the delayed yield follows the
-        Birks-like saturating TTA model mu_delayed(Y) = integral_0^Y [Sd*dE/dx]/[1+kd*dE/dx] dE (mean number of delayed
-        photons growing with the local stopping power dE/dx, see Sd and kd). If False, falls back to the original simple
-        model: a fixed fraction p2 of the prompt yield. This is independent of TTA_kinetics, which selects the *time
-        shape* of the delayed emission, so any combination of the two is valid (e.g. the fixed-fraction yield paired
-        with Voltz kinetics). The default is False.
+        selects the model used for the mean number of delayed photons per event. If True, the delayed yield is
+        L*eta*Psi(Y), where Psi(Y) = integral_0^Y phi_TTA(S(E)/Sa) dE is the energy reservoir available to triplet-triplet
+        annihilation, with phi_TTA(beta) = 1 - ln(1+beta)/beta (see eta, Sa and tta_reservoir). Psi does not depend on kB,
+        so relative to the Birks-quenched prompt light the delayed light is weighted towards low-energy, high-LET
+        electrons. If False, the delayed yield is a fixed fraction p2 of the prompt yield. This is independent of
+        TTA_kinetics, which selects the *time shape* of the delayed emission, so any combination of the two is valid.
+        The default is False.
     TTA_kinetics : boolean, optional
-        selects the time shape of the delayed emission. If True, the delayed component follows the Voltz bimolecular
-        kinetics 1/(1+t/tau2)^2 (see tau2). If False, the delayed component decays as a plain exponential with decay
-        time tau2. Independent of TTA_yield (see above). The default is False.
-    Sd : float, optional
-        only used when TTA_yield=True: TTA efficiency factor (delayed photons per keV in the low dE/dx limit). The default is 0.005.
-    kd : float, optional
-        only used when TTA_yield=True: saturation constant of the triplet interaction density, in cm/MeV. The default is 0.01 cm/MeV.
+        selects the time shape of the delayed emission. If True, the delayed light arrives according to the King-Voltz
+        law of delayed fluorescence controlled by the diffusion of triplets that must meet: the emission rate is
+        (1/(2*tau2))*(1+t/tau2)^(-3/2), a power law decaying as t^(-3/2), and the fraction emitted before t is
+        1-(1+t/tau2)^(-1/2) (King and Voltz, 1966; Dutsov et al., 2021). If False, the delayed component decays as a
+        plain exponential with decay time tau2. Independent of TTA_yield (see above). The default is False.
+    eta : float, optional
+        only used when TTA_yield=True: dimensionless delayed-fluorescence amplitude, as a fraction of the reservoir Psi.
+        The default is 0.1.
+    Sa : float, optional
+        only used when TTA_yield=True: saturation stopping power of phi_TTA in keV/cm, the stopping power at which
+        annihilation begins to win against first-order triplet quenching. Sa = 0 takes the fully saturated limit
+        Psi(Y) = Y (linear reservoir); about 1667 keV/cm is literature-typical. The default is 0.
     F : float, optional
         Fano factor. The default is 1.
     lambda_ : float, optional
@@ -430,22 +456,24 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
         Yq = Y
     Nph = Yq*L                      # mean nb of prompt photons / decay
     if TTA_yield:
-        Nph_delayed = np.array([tta_delayed_yield(Yi, Sd, kd, nE) for Yi in Y])  # mean nb of delayed (TTA) photons / decay, dE/dx dependent
+        Nph_delayed = L*eta*np.array([tta_reservoir(Yi, Sa, nE) for Yi in Y])  # mean nb of delayed (TTA) photons / decay: reservoir Psi(Y), independent of kB
     else:
-        Nph_delayed = p2*Nph            # original simple model: fixed fraction of the prompt yield
+        Nph_delayed = p2*Nph            # simple model: fixed fraction of the prompt yield
     v0=np.zeros(n); y0 =np.zeros(n); y1 = np.zeros(n); v1=np.zeros((nChannel, n))
     
     ###########################################################
     ## SIMULATION OF THE DETERMINISTIC ILLUMINATION FUNCTION ##
     ###########################################################
+    # expected number of emissions in each sample after an event = drop of the survival function
+    # over that sample, so that v0 is exactly the mean of the quantum simulation below
+    edges = np.arange(n+1)*timeStep
+    p_prompt = -np.diff(np.exp(-edges/tau1))
+    if TTA_kinetics:
+        p_delayed = -np.diff((1+edges/tau2)**-0.5)  # King-Voltz law: survival (1+t/tau2)^(-1/2)
+    else:
+        p_delayed = -np.diff(np.exp(-edges/tau2))
     for i, ti in enumerate(arrival_times):
-        if TTA_kinetics:
-            delayed_shape = (Nph_delayed[i]/tau2) / (1+t/tau2)**2
-        else:
-            delayed_shape = (Nph_delayed[i]/tau2) * np.exp(-t/tau2)
-        IllumFCT0 = (Nph[i]/tau1) * np.exp(-t/tau1) + delayed_shape
-        IllumFCT0 *= timeStep
-        IllumFCT0 *= (Nph[i]+Nph_delayed[i])/sum(IllumFCT0)
+        IllumFCT0 = Nph[i]*p_prompt + Nph_delayed[i]*p_delayed
         flag0 = int(ti/timeStep)
         y0[flag0] += Y[i]
         if Nph[i] > 0 or Nph_delayed[i] > 0:
@@ -461,7 +489,7 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
         n_td_exp = 1-np.exp(-1/(fS*tau2)) # delayed transition probability (memoryless, exponential kinetics)
     # if TTA_kinetics=True the delayed channel is not memoryless: its transition
     # probability n_td(t) is derived below at each step from the survival
-    # function of the 1/(1+t/tau2)^2 bimolecular kinetics
+    # function (1+t/tau2)^(-1/2) of the King-Voltz arrival law
 
     for k, ti in enumerate(arrival_times):
 
@@ -490,10 +518,12 @@ def scintiPulses(Y, arrival_times=False, tN=1e-4, fS=1e9, nChannel=1,
             i += 1                                                   # move to next interval
         
         l = 0; n_e_delayed=[]
-        while n_s_delayed>0 or ti+l*timeStep<t[-1]:
+        # stops at the end of the frame: later photons are discarded anyway, and the heavy t^(-3/2)
+        # King-Voltz tail would otherwise need ~tau2*n_s^2 steps to deplete the population
+        while ti+l*timeStep<t[-1]:
             if TTA_kinetics:
                 t_l = l*timeStep
-                n_td = 1 - (tau2+t_l)/(tau2+t_l+timeStep)              # time-varying hazard of the 1/(1+t/tau2)^2 TTA kinetics
+                n_td = 1 - np.sqrt((tau2+t_l)/(tau2+t_l+timeStep))     # time-varying hazard of the King-Voltz law
             else:
                 n_td = n_td_exp                                        # constant hazard (exponential kinetics)
             n_p_delayed = np.random.binomial(n_s_delayed, n_td)         # number of delayed transitions during the interval

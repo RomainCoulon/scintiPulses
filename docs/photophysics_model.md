@@ -24,8 +24,8 @@ flowchart LR
     Sn -. "ionisation quenching\n(Birks' kB, dense tracks)" .-> NR["non-radiative loss"]
     S1 -- "τ1 ≈ ns" --> Prompt["Prompt photons"]
     E -.-> T1["Triplet states T1\n(intersystem crossing)"]
-    T1 -- "T1+T1 → S1+T0\n(TTA, Sd / kd)" --> S1d["S1 (delayed)"]
-    S1d -- "τ2, Voltz kinetics" --> Delayed["Delayed photons"]
+    T1 -- "T1+T1 → S1+S0\n(TTA reservoir Ψ, η / Sa)" --> S1d["S1 (delayed)"]
+    S1d -- "τ2, King–Voltz or exponential" --> Delayed["Delayed photons"]
 ```
 
 Two *independent* saturating mechanisms act along the particle track, both controlled by the
@@ -34,7 +34,7 @@ local stopping power $dE/dx$, but affecting different channels:
 | Mechanism | Parameter(s) | Channel affected | Physical origin |
 | :--- | :--- | :--- | :--- |
 | Birks ionisation quenching | `kB` | **Prompt** only | Non-radiative $S_n \to S_1$ internal conversion, enhanced at high ionisation density |
-| Triplet-triplet annihilation (TTA) | `Sd`, `kd` | **Delayed** only | Saturating build-up of the local triplet population, later recombining as $T_1+T_1\to S_1+T_0$ |
+| Triplet-triplet annihilation (TTA) | `eta`, `Sa` | **Delayed** only | Fraction of the local triplet population that annihilates, $T_1+T_1\to S_1+S_0$, rather than being quenched |
 
 These two mechanisms are **not** the same process and do not feed one another: quenched
 prompt-channel energy is simply lost (as heat), it does not become delayed light. This is why
@@ -127,77 +127,98 @@ prompt yield — it never adds photons anywhere else.
 
 The delayed channel is described by two *independent* choices: which model sets the mean
 **yield** (`TTA_yield`), and which model sets the **time shape** (`TTA_kinetics`) of the
-emission. Any combination of the two is valid — e.g. the fixed-fraction yield model paired with
-Voltz kinetics, if the saturating dE/dx-dependence of the yield is not identifiable from the
-available data (as for a beta spectrum, where the LET range is narrow) but the heavier-tailed
-Voltz time shape is still preferred over a plain exponential.
+emission. Any combination of the two is valid.
 
-### 4.1 Yield model A: TTA saturating model (`TTA_yield=True`)
+### 4.1 Yield model A: TTA reservoir (`TTA_yield=True`)
 
-The delayed channel is fed by triplet states produced along the track. At high ionisation
-density the local triplet population saturates (triplets start interacting with each other
-before they can separate), so the *rate* at which useful TTA precursors are produced per unit
-energy loss saturates too — exactly the same mathematical shape as Birks' law, but with its own,
-independent efficiency and saturation parameters:
+The delayed light is fed by triplet states $T_1$ produced along the track, a fraction of which
+later meet and annihilate ($T_1+T_1\to S_1^*+S_0$). The mean number of delayed photons is
 
 $$
-\mu_{\text{delayed}}(Y) = \int_0^{Y} \frac{S_d \left(\dfrac{dE}{dx}\right)(E)}{1 + k_d \left(\dfrac{dE}{dx}\right)(E)}\, dE
+N_{ph}^{\text{delayed}} = L\,\eta\,\Psi(Y)
 $$
 
-implemented as `tta_delayed_yield(Y, Sd, kd, nE)`. $S_d$ is the TTA efficiency factor (delayed
-photons per keV in the low-$dE/dx$ limit, default `Sd=0.005`), and $k_d$ is the saturation
-constant of the triplet interaction density in cm/MeV (default `kd=0.01`). The mean number of
-delayed photons is then simply
+where $\eta$ (`eta`) is a dimensionless amplitude and $\Psi(Y)$ the energy reservoir available to
+delayed emission, built by integrating the ultimate triplet-triplet annihilation yield along the
+track:
 
 $$
-N_{ph}^{\text{delayed}} = \mu_{\text{delayed}}(Y)
+\Psi(Y) = \int_0^{Y} \varphi_{TTA}\!\left(\frac{S(E)}{S_a}\right) dE, \qquad
+\varphi_{TTA}(\beta) = 1 - \frac{\ln(1+\beta)}{\beta}
 $$
 
-Because $\mu_{\text{delayed}}$ grows with the *local* stopping power rather than with the total
-deposited energy, densely-ionising particles (e.g. alphas) produce proportionally *more* delayed
-light than sparsely-ionising ones (e.g. betas) at the same total energy — the qualitative
-behaviour used for pulse-shape discrimination in real detectors.
+implemented as `tta_reservoir(Y, Sa, nE)` and `phi_tta(beta)`, with $S(E)$ the electron stopping
+power of §2.
+
+**Origin of $\varphi_{TTA}$.** A local triplet population $T$ depleted simultaneously by
+first-order quenching (rate $k_q$) and by bimolecular annihilation (rate constant $\gamma$) obeys
+$dT/dt = -k_q T - \gamma T^2$. Integrating over the complete decay, the fraction of the initial
+population $T_0$ lost to first-order quenching is $\ln(1+\beta)/\beta$ with $\beta=\gamma T_0/k_q$,
+so the fraction that annihilates is $\varphi_{TTA}(\beta)$ (King and Voltz, 1966; Birks, 1964).
+The local triplet concentration created along the track is $T_0 = \tfrac34 S/(W_{ion}A_c)$ (the
+factor 3/4 is the spin-statistical triplet fraction), hence $\beta = S/S_a$ with
+
+$$
+S_a = \frac{4\,W_{ion}\,A_c\,k_q}{3\,\gamma}
+$$
+
+the stopping power at which annihilation begins to win against first-order quenching. With
+literature-typical values ($W_{ion}=25$ eV, $A_c=10^{-13}$ cm², $k_q=5\times10^{6}$ s⁻¹,
+$\gamma=10^{-11}$ cm³ s⁻¹), $S_a \approx 1667$ keV/cm. $\varphi_{TTA}$ saturates to 1 on dense
+tracks ($\beta\gg1$: almost every triplet finds a partner) and falls off linearly as $\beta/2$ on
+sparse ones.
+
+Two properties are worth stating:
+
+- $\Psi(Y)$ does **not** depend on $k_B$: the reservoir is a property of the particle and of the
+  stopping power alone. Since Birks quenching bites hardest where the track is densest,
+  $\Psi(Y)/E_q(Y)$ falls with energy, so the delayed light is weighted towards low-energy,
+  high-LET electrons, as expected of a bimolecular process concentrated on dense tracks. (If the
+  delayed reservoir were proportional to $E_q$, the delayed light would be a fixed fraction of the
+  prompt light, which is model B below.)
+- In the fully saturated limit $S_a\to0$, $\varphi_{TTA}\to1$ and $\Psi(Y)=Y$, the linear reservoir
+  of Dutsov et al. (2021). `Sa=0` (the default) selects this limit directly, without the
+  integral. It requires none of the triplet-kinetics constants $k_q$, $\gamma$ and $A_c$.
 
 ### 4.2 Yield model B: fixed-fraction model (`TTA_yield=False`, default)
 
-When a minimal model is preferred, or when the saturating dE/dx
-dependence of §4.1 is not identifiable from the available calibration data (e.g. a beta spectrum,
-whose LET range is too narrow to separate `Sd` from `kd`), the delayed yield can instead be a
-fixed fraction of the prompt yield:
+The delayed yield is a fixed fraction of the prompt yield:
 
 $$
 N_{ph}^{\text{delayed}} = p_2 \cdot N_{ph}^{\text{prompt}}
 $$
 
-### 4.3 Kinetics: exponential vs. Voltz bimolecular
+Combined with exponential kinetics, this is the double-exponential model validated against TDCR
+measurements with the default parameters ($p_2=0.10$, $\tau_2=120$ ns).
+
+### 4.3 Kinetics: exponential vs. King–Voltz
 
 The *time shape* of the delayed emission is set independently by the `TTA_kinetics` flag, and can
-be paired with either yield model above:
+be paired with either yield model above. Each law is given by its arrival density $f(t)$ and its
+capture fraction $F(t)=\int_0^t f$, the fraction of the delayed light emitted within a time $t$
+of the interaction (e.g. a coincidence resolving time $\tau_r$):
 
-- **`TTA_kinetics=False`** (default): plain exponential decay, time constant $\tau_2$ — the classic "double
-  exponential" pulse model (prompt + delayed, both exponential):
-
-$$
-f_{\text{delayed}}(t) = \frac{1}{\tau_2}\,e^{-t/\tau_2}
-$$
-
-- **`TTA_kinetics=True`**: Voltz bimolecular (second-order, diffusion-free) kinetics. Under pure
-  triplet-triplet annihilation, $d[T]/dt = -k_2[T]^2$, which integrates to
+- **`TTA_kinetics=False`** (default): plain exponential decay, time constant $\tau_2$ — the
+  classic "double exponential" pulse model (prompt + delayed, both exponential):
 
 $$
-[T](t) = \frac{T_0}{1+t/\tau_2}, \qquad \tau_2 = \frac{1}{k_2 T_0}
+f_{\text{delayed}}(t) = \frac{1}{\tau_2}\,e^{-t/\tau_2}, \qquad F_{\text{delayed}}(t) = 1-e^{-t/\tau_2}
 $$
 
-  Since each TTA event consumes two triplets to emit one delayed photon, the emission rate is
-  $\propto [T](t)^2$, giving the normalized shape actually used in the code:
+- **`TTA_kinetics=True`**: the King–Voltz arrival law of delayed fluorescence controlled by the
+  diffusion of triplets that must meet (King and Voltz, 1966; Dutsov et al., 2021). The emission
+  is a power law decaying as $t^{-3/2}$ rather than an exponential:
 
 $$
-f_{\text{delayed}}(t) = \frac{1}{\tau_2}\left(1+\frac{t}{\tau_2}\right)^{-2}, \qquad \int_0^\infty f_{\text{delayed}}(t)\,dt = 1
+f_{\text{delayed}}(t) = \frac{1}{2\tau_2}\left(1+\frac{t}{\tau_2}\right)^{-3/2}, \qquad
+F_{\text{delayed}}(t) = 1-\left(1+\frac{t}{\tau_2}\right)^{-1/2}
 $$
 
-This is a heavier-tailed, non-exponential decay (a power law at long times instead of a fast
-exponential cutoff) — the correct qualitative behaviour of TTA-driven delayed fluorescence, and
-noticeably different from a simple exponential at $t \gtrsim \tau_2$:
+  Here $\tau_2$ is the reference time $\tau_d$ of the law: a shape parameter, not a measurable
+  decay time. The law does not vanish at $t=0$, as a process with a genuine rise time must; this
+  defect is negligible beyond a few tens of ns. Its tail is very heavy (the mean arrival time is
+  infinite): 10 % of the delayed light still arrives after $100\,\tau_2$, so a frame of duration
+  `tN` captures only the fraction $F_{\text{delayed}}(t_N)$.
 
 ```
  intensity (log scale)
@@ -208,7 +229,7 @@ noticeably different from a simple exponential at $t \gtrsim \tau_2$:
    |        \      ‾‾--__
    |         \            ‾‾--__
    |          \.                  ‾‾--__
-   |            ' .                       ‾‾--__          Voltz  (1+t/τ2)^-2
+   |            ' .                       ‾‾--__          King–Voltz  (1+t/τ2)^-3/2
    |               ' - .  _                        ‾‾--__
    |                      ' - . _ _                       ‾‾--
    +------------------------------------------------------------> t
@@ -221,9 +242,11 @@ $$
 g(t) = \frac{N_{ph}^{\text{prompt}}}{\tau_1}\,e^{-t/\tau_1} \;+\; N_{ph}^{\text{delayed}} \cdot f_{\text{delayed}}(t)
 $$
 
-which is what the deterministic output `v0` accumulates (summed over all events, each shifted to
-its arrival time and renormalized so its discrete-time integral equals
-$N_{ph}^{\text{prompt}}+N_{ph}^{\text{delayed}}$ exactly, within the simulated time window).
+The deterministic output `v0` accumulates, for each event shifted to its arrival time, the
+expected number of photons emitted in each sample $[t_i, t_{i+1})$, i.e. the drop of the survival
+function over the sample, $N_{ph}^{\text{prompt}}\big[S_1(t_i)-S_1(t_{i+1})\big] +
+N_{ph}^{\text{delayed}}\big[S_2(t_i)-S_2(t_{i+1})\big]$. It is therefore exactly the mean of the
+stochastic output of §5, and light emitted after the end of the frame is not counted.
 
 -----
 
@@ -259,14 +282,16 @@ f(t')\,dt'$ of the corresponding continuous kinetics, $h(t,\Delta t) = 1 - S(t+\
 | :--- | :--- | :--- | :--- |
 | Prompt | exponential, $\tau_1$ | $e^{-t/\tau_1}$ | $1-e^{-\Delta t/\tau_1}$ (constant) |
 | Delayed, `TTA_kinetics=False` | exponential, $\tau_2$ | $e^{-t/\tau_2}$ | $1-e^{-\Delta t/\tau_2}$ (constant) |
-| Delayed, `TTA_kinetics=True` | Voltz, $\tau_2$ | $(1+t/\tau_2)^{-1}$ | $1-\dfrac{\tau_2+t}{\tau_2+t+\Delta t}$ (time-varying) |
+| Delayed, `TTA_kinetics=True` | King–Voltz, $\tau_2$ | $(1+t/\tau_2)^{-1/2}$ | $1-\sqrt{\dfrac{\tau_2+t}{\tau_2+t+\Delta t}}$ (time-varying) |
 
 The prompt channel and the exponential delayed kinetics (`TTA_kinetics=False`) are memoryless, so
-their hazard is a single constant computed once per call. The Voltz delayed kinetics
+their hazard is a single constant computed once per call. The King–Voltz delayed kinetics
 (`TTA_kinetics=True`) is **not** memoryless — its hazard grows smaller as $t$ increases (the
 surviving triplet population is thinning out and becoming less likely to react per unit time), so
 it is recomputed at every simulated time step. This choice of kinetics is independent of which
-yield model (§4.1 vs §4.2) supplied `Nph_delayed`.
+yield model (§4.1 vs §4.2) supplied `Nph_delayed`. The delayed population is depleted only up to
+the end of the frame: photons emitted later are not recorded, and the heavy King–Voltz tail would
+otherwise need of the order of $\tau_2 n_s^2$ steps to empty it.
 
 This binomial-thinning construction reproduces the continuous kinetics *exactly* in expectation
 over many repetitions — it is the discrete-time equivalent of sampling from the corresponding
@@ -304,12 +329,13 @@ flowchart LR
 | $dE/dx$ | `stopping_power_electron` | Electron stopping power | MeV/cm |
 | $k_B$ | `kB` | Birks constant (prompt quenching) | cm/MeV |
 | $E_q$ | `birks_quenched_energy` | Birks-quenched (light-producing) energy | keV |
-| $S_d$ | `Sd` | TTA efficiency factor | photons/keV (low $dE/dx$ limit) |
-| $k_d$ | `kd` | TTA saturation constant | cm/MeV |
-| $\mu_{\text{delayed}}$ | `tta_delayed_yield` | Mean number of delayed (TTA) photons | photons |
+| $\eta$ | `eta` | Delayed-fluorescence amplitude (fraction of $\Psi$) | — |
+| $S_a$ | `Sa` | Saturation stopping power of $\varphi_{TTA}$ (0: linear reservoir) | keV/cm |
+| $\varphi_{TTA}$ | `phi_tta` | Ultimate triplet-triplet annihilation yield | — |
+| $\Psi$ | `tta_reservoir` | Energy reservoir available to delayed emission | keV |
 | $\tau_1$ | `tau1` | Prompt decay time | s |
-| $\tau_2$ | `tau2` | Delayed characteristic time | s |
-| $p_2$ | `p2` | Legacy delayed fraction (`TTA_yield=False` only) | — |
+| $\tau_2$ | `tau2` | Delayed decay time (exponential) or King–Voltz reference time $\tau_d$ | s |
+| $p_2$ | `p2` | Delayed fraction of the prompt yield (`TTA_yield=False` only) | — |
 | $F$ | `F` | Fano factor | — |
 
 -----
@@ -317,8 +343,10 @@ flowchart LR
 ## 8. References
 
 - J.B. Birks, *The Theory and Practice of Scintillation Counting*, Pergamon Press, 1964.
-- R. Voltz *et al.*, on the bimolecular (triplet-triplet annihilation) origin of delayed
-  fluorescence kinetics in organic scintillators.
+- T.A. King, R. Voltz, "The time dependence of scintillation intensity in aromatic materials",
+  *Proc. R. Soc. Lond. A* 289, 424–439 (1966).
+- C. Dutsov, P. Cassette, K. Mitev, B. Sabot, "In quest of the optimal coincidence resolving time
+  in TDCR LSC", *Nucl. Instrum. Methods Phys. Res. A* (2021).
 - D.C. Joy, S. Luo, "An empirical stopping power relationship for low-energy electrons",
   *Scanning* 11, 176–180 (1989).
 - ASTAR/ESTAR (NIST), stopping-power reference data: https://dx.doi.org/10.18434/T4NC7P

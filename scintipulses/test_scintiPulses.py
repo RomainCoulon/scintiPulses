@@ -18,15 +18,15 @@ t, v0, v1, v2, v3, v4, v5, v6, v7, v8, y0, y1 = sp.scintiPulses(
     # scintillation parameters
     nChannel=1, # number of channels
     tau1 = 4.6e-9, # prompt fluorescence decay time in seconds
-    tau2 = 120e-9, # characteristic time of the delayed component (Voltz kinetics if TTA_kinetics=True, else exponential)
+    tau2 = 120e-9, # characteristic time of the delayed component (King-Voltz reference time if TTA_kinetics=True, else exponential decay time)
     p2 = 0.1, # only used if TTA_yield=False: fixed fraction of the prompt yield converted to delayed fluorescence
     quenching = True, # if True, Birks' ionisation quenching (Sn->S1) reduces the prompt fluorescence yield
     kB = 0.01, # Birks constant in cm/MeV (prompt channel only)
-    nE = 100, # number of points used to discretize the Birks and TTA integrals
-    TTA_yield = True, # if True, the delayed yield follows the dE/dx-dependent TTA model; if False, the legacy p2 model
-    TTA_kinetics = True, # if True, the delayed component follows Voltz bimolecular kinetics; if False, plain exponential decay
-    Sd = 0.005, # TTA efficiency factor (delayed photons per keV in the low dE/dx limit), used if TTA_yield=True
-    kd = 0.01, # saturation constant of the triplet interaction density in cm/MeV, used if TTA_yield=True
+    nE = 100, # number of points used to discretize the Birks and TTA reservoir integrals
+    TTA_yield = True, # if True, the delayed yield is L*eta*Psi(E) from the TTA reservoir; if False, the p2 model
+    TTA_kinetics = True, # if True, the delayed light follows the King-Voltz law (t^-3/2); if False, plain exponential decay
+    eta = 0.1, # delayed-fluorescence amplitude, as a fraction of the reservoir Psi, used if TTA_yield=True
+    Sa = 1667, # saturation stopping power in keV/cm (0 gives the linear reservoir Psi(E)=E), used if TTA_yield=True
     F = 1, # Fano factor of the scintillator
     L = 5, # light yield of the scintillator in keV^-1
     # PMT parameters
